@@ -22,7 +22,7 @@ import {
   Loader2, Paperclip, X, FileText, Image as ImageIcon, FileSpreadsheet, File,
   Hash, MessageCircle, ChevronRight, Video, ZoomIn, PanelRightOpen, Settings, Trash2,
   Bell, BellOff, BellRing, Maximize2, Pencil, Search as SearchIcon, PhoneCall, Activity,
-  CornerUpLeft,
+  CornerUpLeft, Pin, PinOff, ChevronDown,
 } from 'lucide-react';
 import { useChatNotification } from '../context/ChatNotificationContext';
 import { usePermissions } from '../context/usePermissions';
@@ -124,6 +124,43 @@ function ReactionAdder({ onReact }) {
     </div>
   );
 }
+
+// ── Scroll memory ────────────────────────────────────────────────────────────
+// Remember where each channel was left so a refresh, or a trip to another channel
+// and back, returns to the same place instead of slamming to the newest message.
+// We store a MESSAGE ID plus its offset from the top of the viewport, not a pixel
+// scrollTop: only the newest 50 messages load on open, and receipt images settle
+// after the first frame, so a raw pixel value points somewhere else by the time
+// the list has rendered. sessionStorage survives F5 and dies with the tab.
+const SCROLL_MEM_KEY = 'chat:scrollMemory';
+
+const readScrollMemory = () => {
+  try { return JSON.parse(sessionStorage.getItem(SCROLL_MEM_KEY)) || {}; }
+  catch { return {}; }   // private mode / blocked storage
+};
+
+const saveScrollPos = (channelId, pos) => {
+  if (!channelId) return;
+  try {
+    const all = readScrollMemory();
+    if (pos) all[channelId] = pos; else delete all[channelId];
+    sessionStorage.setItem(SCROLL_MEM_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable - restore just won't happen */ }
+};
+
+const loadScrollPos = (channelId) => (channelId ? readScrollMemory()[channelId] || null : null);
+
+// The topmost message currently showing, and how far below the container's top
+// edge it sits. Mirrors the anchoring used when prepending older pages.
+const captureAnchor = (el) => {
+  if (!el) return null;
+  const top = el.getBoundingClientRect().top;
+  for (const node of el.querySelectorAll('[id^="chmsg-"]')) {
+    const r = node.getBoundingClientRect();
+    if (r.bottom > top) return { msgId: node.id.slice(6), offset: r.top - top };
+  }
+  return null;
+};
 
 // Status tags for workflow channels (e.g. #scalping-check). Rendered as colored
 // pills like TxBadge; multiple can be active at once.
@@ -316,7 +353,7 @@ const DateDivider = ({ date }) => (
 const ChannelMessageRow = memo(function ChannelMessageRow({
   msg, currentUserId, isAdmin, isEditing, editText, onEditTextChange, highlighted,
   tagChannelActive, canProcessTx, onOpenThread, onReact, onTag, onStartEdit,
-  onSaveEdit, onCancelEdit, onDelete, onTxProcess, onTxComplete, onNavigateToTx, onImageClick,
+  onSaveEdit, onCancelEdit, onDelete, onPin, onTxProcess, onTxComplete, onNavigateToTx, onImageClick,
 }) {
   const isSelf = msg.sender_id === currentUserId;
   return (
@@ -382,12 +419,14 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
                 ? 'bg-primary text-white rounded-tl-sm'
                 : 'bg-muted text-foreground rounded-tl-sm'
             }`}>
-              {(isSelf || isAdmin) && (
-                <div className="absolute -top-2 -right-2 opacity-0 group-hover/msg:opacity-100 transition-opacity flex gap-0.5 bg-card border border-border rounded-full shadow-sm px-1 z-10">
-                  {isSelf && <button title="Edit" onClick={() => onStartEdit(msg.msg_id, msg.content)} className="p-1 text-muted-foreground hover:text-primary"><Pencil className="w-3 h-3" /></button>}
-                  <button title="Delete" onClick={() => onDelete(msg.msg_id)} className="p-1 text-muted-foreground hover:text-red-600"><Trash2 className="w-3 h-3" /></button>
-                </div>
-              )}
+              <div className="absolute -top-2 -right-2 opacity-0 group-hover/msg:opacity-100 transition-opacity flex gap-0.5 bg-card border border-border rounded-full shadow-sm px-1 z-10">
+                <button title={msg.pinned ? 'Unpin from channel' : 'Pin to channel'} onClick={() => onPin(msg)}
+                  className={`p-1 ${msg.pinned ? 'text-amber-600' : 'text-muted-foreground hover:text-amber-600'}`}>
+                  {msg.pinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+                </button>
+                {isSelf && <button title="Edit" onClick={() => onStartEdit(msg.msg_id, msg.content)} className="p-1 text-muted-foreground hover:text-primary"><Pencil className="w-3 h-3" /></button>}
+                {(isSelf || isAdmin) && <button title="Delete" onClick={() => onDelete(msg.msg_id)} className="p-1 text-muted-foreground hover:text-red-600"><Trash2 className="w-3 h-3" /></button>}
+              </div>
               {msg.content && (
                 <p className={`text-sm whitespace-pre-wrap leading-relaxed ${isSelf ? 'text-white' : 'text-foreground'}`}>
                   {renderMentionedContent(msg.content, msg.mentions)}
@@ -536,7 +575,7 @@ function ChannelComposer({ channelId, channelName, members, onSent, getAuthHeade
             updateMsg(e.target.value);
             mention.handleChange(e.target.value, e.target.selectionStart);
             e.target.style.height = 'auto';
-            e.target.style.height = Math.min(e.target.scrollHeight, 128) + 'px';
+            e.target.style.height = Math.min(e.target.scrollHeight, 220) + 'px';
           }}
           onPaste={handlePaste}
           onKeyDown={e => {
@@ -544,9 +583,9 @@ function ChannelComposer({ channelId, channelName, members, onSent, getAuthHeade
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
           }}
           placeholder={`Message #${channelName}`}
-          className="flex-1 resize-none text-sm border-0 p-0 focus-visible:ring-0 shadow-none bg-transparent overflow-y-hidden"
+          className="flex-1 resize-none text-sm border-0 p-0 focus-visible:ring-0 shadow-none bg-transparent overflow-y-auto"
           rows={1}
-          style={{ minHeight: 22, maxHeight: 128 }}
+          style={{ minHeight: 22, maxHeight: 220 }}
         />
         <button
           onClick={handleSend}
@@ -869,6 +908,10 @@ export default function Messages({ fullscreen = false }) {
   // Channel message pagination (scroll-to-top loads older pages; server-side date filtering)
   const [channelPage, setChannelPage] = useState(1);
   const [channelHasMore, setChannelHasMore] = useState(false);
+  // Mirror of channelHasMore, written synchronously by fetchChannelMessages.
+  // jumpToMessage pages back in a loop and cannot wait for a re-render
+  // between iterations to see the updated state.
+  const channelHasMoreRef = useRef(false);
   const [channelLoadingMore, setChannelLoadingMore] = useState(false);
   // Switching channels refetches a full page; without this the previous channel's
   // messages stay on screen for the whole round trip and it reads as a freeze.
@@ -916,7 +959,13 @@ export default function Messages({ fullscreen = false }) {
   // Scroll refs
   const dmScrollRef = useRef(null);
   const channelScrollRef = useRef(null);
+  const scrollSaveTimer = useRef(null);
+  // Drives the "Jump to latest" button: when a restore drops the reader partway up
+  // the history, new messages arriving below would otherwise go unnoticed.
+  const [channelAtBottom, setChannelAtBottom] = useState(true);
   const [highlightMsgId, setHighlightMsgId] = useState(null);  // briefly flash a message when its thread is opened
+  const [pinnedMessages, setPinnedMessages] = useState([]);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const threadScrollRef = useRef(null);
   const atDmBottomRef = useRef(true);
   const atChannelBottomRef = useRef(true);
@@ -1257,7 +1306,24 @@ export default function Messages({ fullscreen = false }) {
   const handleChannelScroll = () => {
     const el = channelScrollRef.current;
     if (!el) return;
-    atChannelBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const nowAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    atChannelBottomRef.current = nowAtBottom;
+    // Scroll fires continuously; the functional form lets React bail out when the
+    // flag has not actually flipped, so dragging the scrollbar does not re-render
+    // the whole message list on every tick.
+    setChannelAtBottom(prev => (prev === nowAtBottom ? prev : nowAtBottom));
+    // Remember the spot. Sitting at the bottom is the default on open, so clear the
+    // memory instead of storing it - that keeps a channel you have fully read
+    // behaving as it always did.
+    if (selectedChannel) {
+      if (scrollSaveTimer.current) clearTimeout(scrollSaveTimer.current);
+      scrollSaveTimer.current = setTimeout(() => {
+        saveScrollPos(
+          selectedChannel.channel_id,
+          atChannelBottomRef.current ? null : captureAnchor(el),
+        );
+      }, 150);
+    }
     if (el.scrollTop < 120 && selectedChannel && channelHasMore && !channelLoadingMoreRef.current) {
       channelLoadingMoreRef.current = true;
       setChannelLoadingMore(true);
@@ -1446,6 +1512,16 @@ export default function Messages({ fullscreen = false }) {
           ? { ...prev, tags: data.tags } : prev);
         break;
       }
+      case 'pin': {
+        // Keep the flag on the row (the hover icon) in step, then re-read the bar
+        // from the server so its ordering and contents match for everyone.
+        setChannelMessages(prev => prev.map(x => x.msg_id === data.msg_id
+          ? { ...x, pinned: data.pinned } : x));
+        if (selectedChannelRef.current?.channel_id === data.channel_id) {
+          fetchPins(data.channel_id);
+        }
+        break;
+      }
       default: break;
     }
   });
@@ -1522,6 +1598,61 @@ export default function Messages({ fullscreen = false }) {
   // calendar day, and { append: true } to prepend an older page onto the currently
   // loaded messages (used by scroll-to-top infinite loading) while preserving scroll
   // position, instead of replacing the whole list.
+  // ── Pinned messages ────────────────────────────────────────────────────────
+  const fetchPins = useCallback(async (channelId) => {
+    if (!channelId) return;
+    try {
+      const r = await fetch(`${API_URL}/api/channels/${channelId}/pins`, { headers: getAuthHeaders() });
+      if (r.ok) { const d = await r.json(); setPinnedMessages(d.items || []); }
+    } catch { /* leave the bar as it was */ }
+  }, [getAuthHeaders]);
+
+  // Pin or unpin. Pass `next` to force a state, omit it to toggle. The server
+  // broadcasts to every member, and our own 'pin' handler refreshes the bar, so
+  // there is nothing to update optimistically here.
+  const togglePin = useCallback(async (msg, next) => {
+    if (!selectedChannel || !msg?.msg_id) return;
+    try {
+      const r = await fetch(
+        `${API_URL}/api/channels/${selectedChannel.channel_id}/messages/${msg.msg_id}/pin`,
+        {
+          method: 'POST',
+          headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify(next === undefined ? {} : { pinned: next }),
+        },
+      );
+      if (!r.ok) toast.error(await getApiError(r));
+    } catch (e) { toast.error(e?.message || 'Could not change the pin'); }
+  }, [selectedChannel, getAuthHeaders]);
+
+  // Jump to a message from the pinned bar. Only the newest page is loaded on open,
+  // so an older pin needs its pages fetching first - walk back a bounded number of
+  // pages rather than looping until the whole history is in memory.
+  const jumpToMessage = useCallback(async (msgId) => {
+    const land = () => {
+      const node = document.getElementById(`chmsg-${msgId}`);
+      if (!node) return false;
+      node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      setHighlightMsgId(msgId);
+      setTimeout(() => setHighlightMsgId(null), 2000);
+      return true;
+    };
+    if (land() || !selectedChannel) return;
+    let page = channelPage;
+    for (let i = 0; i < 10; i++) {
+      if (!channelHasMoreRef.current) break;
+      channelLoadingMoreRef.current = true;
+      setChannelLoadingMore(true);
+      await fetchChannelMessages(selectedChannel.channel_id, {
+        page: ++page, dateFrom: msgDateFrom, dateTo: msgDateTo, search: msgSearch, append: true,
+      });
+      await new Promise(res => requestAnimationFrame(res));
+      if (land()) return;
+    }
+    toast.error('That message is too far back in this channel to jump to');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedChannel, channelPage, msgDateFrom, msgDateTo, msgSearch]);
+
   const fetchChannelMessages = useCallback(async (channelId, opts = {}) => {
     if (!channelId) return;
     const { page = 1, dateFrom = '', dateTo = '', search = '', append = false } = opts;
@@ -1536,6 +1667,7 @@ export default function Messages({ fullscreen = false }) {
         const d = await r.json();
         const items = d.items || [];
         setChannelHasMore(!!d.has_more);
+        channelHasMoreRef.current = !!d.has_more;
         setChannelPage(d.page || page);
         if (append) {
           const el = channelScrollRef.current;
@@ -1573,8 +1705,35 @@ export default function Messages({ fullscreen = false }) {
           }
         } else {
           setChannelMessages(items);
-          atChannelBottomRef.current = true;
-          setTimeout(() => scrollToBottom(channelScrollRef), 60);
+          // Return the reader to where they left this channel, if we can. The saved
+          // anchor only helps when that message is in the page we just fetched -
+          // page 1 is the newest 50, so a reader who had paged a long way back is
+          // past what we hold and goes to the bottom instead.
+          const saved = (page === 1 && !dateFrom && !dateTo && !search)
+            ? loadScrollPos(channelId) : null;
+          const canRestore = saved && items.some(m => m.msg_id === saved.msgId);
+          atChannelBottomRef.current = !canRestore;
+          setChannelAtBottom(!canRestore);
+          if (canRestore) {
+            const el = channelScrollRef.current;
+            const settle = () => {
+              const node = document.getElementById(`chmsg-${saved.msgId}`);
+              const box = channelScrollRef.current;
+              if (!node || !box) return;
+              const delta = (node.getBoundingClientRect().top - box.getBoundingClientRect().top) - saved.offset;
+              if (Math.abs(delta) > 1) box.scrollTop += delta;
+            };
+            requestAnimationFrame(settle);
+            // Same reason as the prepend path: images above the anchor finish
+            // loading after the first frame and would otherwise shove it off screen.
+            if (el && typeof ResizeObserver !== 'undefined') {
+              const ro = new ResizeObserver(settle);
+              Array.from(el.children).forEach(c => ro.observe(c));
+              setTimeout(() => ro.disconnect(), 3000);
+            }
+          } else {
+            setTimeout(() => scrollToBottom(channelScrollRef), 60);
+          }
         }
       }
     } catch { /* */ } finally {
@@ -1629,6 +1788,8 @@ export default function Messages({ fullscreen = false }) {
       if (r.ok) {
         const msg = await r.json();
         clearDmDraft(); setAttachment(null);
+        // The box grew with the draft; shrink it back now the draft is gone.
+        if (dmTextareaRef.current) dmTextareaRef.current.style.height = 'auto';
         dmMention.resetMentions();
         setMessages(prev => prev.some(m => m.message_id === msg.message_id) ? prev : [...prev, msg]);
         setConversations(prev => prev.map(c => c.user_id === selectedConversation.user_id
@@ -1813,13 +1974,15 @@ export default function Messages({ fullscreen = false }) {
 
   useEffect(() => {
     setThreadMsg(null); setThreadReplies([]);
+    setPinnedMessages([]); setPinsOpen(false);
     if (selectedChannel) {
       setChannelPage(1); setChannelHasMore(false);
       fetchChannelMessages(selectedChannel.channel_id, { page: 1, dateFrom: msgDateFrom, dateTo: msgDateTo, search: msgSearch });
       markChannelRead(selectedChannel.channel_id);
+      fetchPins(selectedChannel.channel_id);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedChannel, fetchChannelMessages, markChannelRead]);
+  }, [selectedChannel, fetchChannelMessages, markChannelRead, fetchPins]);
 
   // Re-fetch (server-side) when the date filter or search term changes while a channel is
   // open — kept separate from the channel-switch effect above so it doesn't reset the open
@@ -2322,6 +2485,37 @@ export default function Messages({ fullscreen = false }) {
                     )}
                   </div>
 
+                  {/* Pinned messages */}
+                  {pinnedMessages.length > 0 && (
+                    <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10">
+                      <button onClick={() => setPinsOpen(o => !o)}
+                        className="w-full flex items-center gap-2 px-4 py-2 text-xs font-medium text-amber-700 hover:bg-amber-500/15 transition-colors">
+                        <Pin className="w-3.5 h-3.5" />
+                        {pinnedMessages.length} pinned {pinnedMessages.length === 1 ? 'message' : 'messages'}
+                        <ChevronDown className={`w-3.5 h-3.5 ml-auto transition-transform ${pinsOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                      {pinsOpen && (
+                        <div className="max-h-48 overflow-y-auto border-t border-amber-500/30">
+                          {pinnedMessages.map(pm => (
+                            <div key={pm.msg_id} className="flex items-start gap-2 px-4 py-2 hover:bg-amber-500/15 border-b border-amber-500/30 last:border-b-0">
+                              <button onClick={() => jumpToMessage(pm.msg_id)} className="flex-1 min-w-0 text-left">
+                                <p className="text-[11px] text-muted-foreground">
+                                  {pm.sender_name} · {formatShortDate(pm.created_at)} {formatFullTime(pm.created_at)}
+                                  {pm.pinned_by_name ? ` · pinned by ${pm.pinned_by_name}` : ''}
+                                </p>
+                                <p className="text-xs text-foreground truncate">{pm.content || '📎 Attachment'}</p>
+                              </button>
+                              <button title="Unpin" onClick={() => togglePin(pm, false)}
+                                className="shrink-0 p-1 text-muted-foreground hover:text-amber-700">
+                                <PinOff className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Channel messages */}
                   <div ref={channelScrollRef} onScroll={handleChannelScroll} className="relative flex-1 overflow-y-auto py-2">
                     {channelLoading && (
@@ -2379,9 +2573,24 @@ export default function Messages({ fullscreen = false }) {
                           onTxProcess={handleTxProcess}
                           onTxComplete={handleTxComplete}
                           onNavigateToTx={navigateToTx}
+                          onPin={togglePin}
                           onImageClick={setLightboxUrl}
                         />
                       ))
+                    )}
+                    {!channelAtBottom && (
+                      <div className="sticky bottom-2 flex justify-center pointer-events-none">
+                        <button
+                          onClick={() => {
+                            atChannelBottomRef.current = true;
+                            setChannelAtBottom(true);
+                            saveScrollPos(selectedChannel?.channel_id, null);
+                            scrollToBottom(channelScrollRef);
+                          }}
+                          className="pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-medium shadow-lg hover:bg-blue-700 transition-colors">
+                          <ChevronDown className="w-3.5 h-3.5" /> Jump to latest
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -2594,19 +2803,25 @@ export default function Messages({ fullscreen = false }) {
                       <button className="text-muted-foreground/60 hover:text-primary transition-colors shrink-0" onClick={() => fileInputRef.current?.click()} title="Attach file">
                         <Paperclip className="w-5 h-5" />
                       </button>
-                      <Input
+                      <Textarea
                         ref={dmTextareaRef}
                         value={newMessage}
                         onChange={e => {
                           updateNewMessage(e.target.value);
                           dmMention.handleChange(e.target.value, e.target.selectionStart);
+                          e.target.style.height = 'auto';
+                          e.target.style.height = Math.min(e.target.scrollHeight, 220) + 'px';
                         }}
                         placeholder={`Message ${selectedConversation.name} (@ to mention)`}
                         onKeyDown={e => {
                           if (dmMention.handleKeyDown(e, newMessage, updateNewMessage, dmTextareaRef.current)) return;
-                          if (e.key === 'Enter' && !e.shiftKey) handleSendMessage();
+                          // preventDefault matters here in a way it did not when this was
+                          // an <Input>: without it Enter sends AND leaves a newline behind.
+                          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(); }
                         }}
-                        className="flex-1 border-0 p-0 focus-visible:ring-0 shadow-none text-sm bg-transparent"
+                        className="flex-1 resize-none border-0 p-0 focus-visible:ring-0 shadow-none text-sm bg-transparent overflow-y-auto"
+                        rows={1}
+                        style={{ minHeight: 22, maxHeight: 220 }}
                       />
                       <button
                         onClick={handleSendMessage}
@@ -2766,7 +2981,7 @@ export default function Messages({ fullscreen = false }) {
                         updateThreadText(e.target.value);
                         threadMention.handleChange(e.target.value, e.target.selectionStart);
                         e.target.style.height = 'auto';
-                        e.target.style.height = Math.min(e.target.scrollHeight, 96) + 'px';
+                        e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px';
                       }}
                       onPaste={handleThreadPaste}
                       onKeyDown={e => {
@@ -2774,9 +2989,9 @@ export default function Messages({ fullscreen = false }) {
                         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendThreadReply(); }
                       }}
                       placeholder="Reply in thread… (@ to mention)"
-                      className="flex-1 resize-none text-sm border-0 p-0 focus-visible:ring-0 shadow-none bg-transparent overflow-y-hidden"
+                      className="flex-1 resize-none text-sm border-0 p-0 focus-visible:ring-0 shadow-none bg-transparent overflow-y-auto"
                       rows={1}
-                      style={{ minHeight: 20, maxHeight: 96 }}
+                      style={{ minHeight: 20, maxHeight: 160 }}
                     />
                     <button onClick={handleSendThreadReply} disabled={(!threadText.trim() && !threadFiles.length) || sendingThread}
                       className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg bg-primary hover:bg-blue-700 disabled:opacity-40 text-white transition-colors">
