@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, Suspense } from 'react';
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../context/usePermissions';
 import { useTheme } from '../context/ThemeContext';
@@ -99,6 +99,8 @@ const S_DARK = {
 
 export default function Layout() {
   const { user, logout, impersonating, adminName, stopImpersonation } = useAuth();
+  // Messages is a full-page chat: no top bar (kept on mobile for the menu button) and no padding.
+  const isChatPage = useLocation().pathname === '/messages';
   const { canView, loading: permissionsLoading } = usePermissions();
   const { isDark, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -346,7 +348,7 @@ export default function Layout() {
         )}
 
         {/* Header */}
-        <header className={`sticky ${impersonating ? 'top-[42px]' : 'top-0'} z-30 h-14 border-b theme-transition ${s.headerBg}`}>
+        <header className={`sticky ${impersonating ? 'top-[42px]' : 'top-0'} z-30 h-14 border-b theme-transition ${s.headerBg} ${isChatPage ? 'lg:hidden' : ''}`}>
           <div className="flex items-center justify-between h-full px-4 md:px-6">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -423,7 +425,7 @@ export default function Layout() {
           </div>
         </header>
 
-        <main className={`flex-1 min-w-0 overflow-x-hidden p-4 md:p-6 lg:p-8 ${s.mainBg}`}>
+        <main className={`flex-1 min-w-0 overflow-x-hidden ${isChatPage ? 'p-0' : 'p-4 md:p-6 lg:p-8'} ${s.mainBg}`}>
           {/* Pages are lazy-loaded; keep the sidebar up while one downloads. */}
           <Suspense fallback={<div className="flex items-center justify-center h-64 text-slate-400 text-sm">Loading...</div>}>
             <Outlet />

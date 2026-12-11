@@ -21,7 +21,7 @@ import {
   MessageSquare, Send, Users, User, Search, Plus, Check, CheckCheck,
   Loader2, Paperclip, X, FileText, Image as ImageIcon, FileSpreadsheet, File,
   Hash, MessageCircle, ChevronRight, Video, ZoomIn, PanelRightOpen, Settings, Trash2,
-  Bell, BellOff, BellRing, Maximize2, Pencil, Search as SearchIcon, PhoneCall, Activity,
+  Bell, BellOff, BellRing, Pencil, Search as SearchIcon, PhoneCall, Activity,
   CornerUpLeft, Pin, PinOff, ChevronDown,
 } from 'lucide-react';
 import { useChatNotification } from '../context/ChatNotificationContext';
@@ -174,6 +174,12 @@ const TAG_META = [
   { key: 'Pending',   icon: '⏳', cls: 'bg-slate-100 text-slate-600' },
   { key: 'Query',     icon: '❓', cls: 'bg-purple-100 text-purple-700' },
 ];
+
+// Ctrl+<letter> toggles a tag on the message under the mouse (tag channels only).
+// Ctrl, not Cmd, so Cmd+A / Cmd+C keep working on the Mac. R, C, W and Q are
+// avoided because Ctrl+those reload, copy, close or quit on Windows.
+const TAG_SHORTCUTS = { a: 'Approved', p: 'Processed', h: 'Hold', j: 'Rejected', k: 'Cancelled', e: 'Pending', u: 'Query' };
+const TAG_SHORTCUT_LABEL = Object.fromEntries(Object.entries(TAG_SHORTCUTS).map(([k, t]) => [t, `Ctrl+${k.toUpperCase()}`]));
 
 // ── Pure formatting/render helpers, hoisted to module scope ────────────────────
 // These previously lived inside the main component and were recreated on every
@@ -357,7 +363,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
 }) {
   const isSelf = msg.sender_id === currentUserId;
   return (
-    <div id={`chmsg-${msg.msg_id}`} className="scroll-mt-4">
+    <div id={`chmsg-${msg.msg_id}`} data-tag-msg={msg.msg_id} className="scroll-mt-4">
       {msg.showDateDivider && <DateDivider date={msg.created_at} />}
       <div className={`group flex gap-3 px-4 py-0.5 transition-colors duration-700 ${highlighted ? 'bg-primary/10' : 'hover:bg-muted/60'}`}>
         {/* Avatar or grouped spacer */}
@@ -776,7 +782,7 @@ function TagBar({ tags, onTag, currentUserId }) {
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute bottom-8 left-0 z-50 bg-card border border-border rounded-lg shadow-lg p-1.5 flex flex-col gap-1 w-40">
+          <div className="absolute bottom-8 left-0 z-50 bg-card border border-border rounded-lg shadow-lg p-1.5 flex flex-col gap-1 w-48">
             {TAG_META.map(t => {
               const meta = (tags && tags[t.key]) || null;
               const on = !!meta;
@@ -787,7 +793,10 @@ function TagBar({ tags, onTag, currentUserId }) {
                   title={lockedByOther ? `Set by ${meta.by || 'someone else'} — only they can change it` : undefined}
                   className={`flex items-center justify-between text-[12px] font-semibold px-2 py-1 rounded-md transition-colors ${on ? t.cls : 'text-muted-foreground hover:bg-muted'} ${lockedByOther ? 'opacity-50 cursor-not-allowed' : ''}`}>
                   <span>{t.icon} {t.key}</span>
-                  {on && <span className="text-[11px] leading-none">{lockedByOther ? '🔒' : '✓'}</span>}
+                  <span className="flex items-center gap-1">
+                    <span className="text-[10px] font-normal opacity-60">{TAG_SHORTCUT_LABEL[t.key]}</span>
+                    {on && <span className="text-[11px] leading-none">{lockedByOther ? '🔒' : '✓'}</span>}
+                  </span>
                 </button>
               );
             })}
@@ -830,7 +839,7 @@ function NotifyBanner({ onEnable }) {
   );
 }
 
-export default function Messages({ fullscreen = false }) {
+export default function Messages() {
   const { user, getAuthHeaders } = useAuth();
   const [loading, setLoading] = useState(true);
 
@@ -1215,6 +1224,38 @@ export default function Messages({ fullscreen = false }) {
       setThreadMsg(prev => (prev && prev.msg_id === msg.msg_id) ? { ...prev, tags: data.tags } : prev);
     } catch { /* */ }
   }, [selectedChannel, getAuthHeaders]);
+
+  // Tag shortcuts. Read through refs so the listener is attached once.
+  const tagShortcutStateRef = useRef({});
+  tagShortcutStateRef.current = { channelMessages, threadReplies, threadMsg, selectedChannel, handleTag, userId: user?.user_id };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const tag = TAG_SHORTCUTS[(e.key || '').toLowerCase()];
+      if (!tag) return;
+      const st = tagShortcutStateRef.current;
+      if (!TAG_CHANNELS.includes(st.selectedChannel?.name)) return;
+      // Never steal keys while typing.
+      const t = e.target;
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+      const el = document.querySelector('[data-tag-msg]:hover');
+      if (!el) return;
+      const id = el.getAttribute('data-tag-msg');
+      const msg = (st.threadMsg?.msg_id === id && st.threadMsg)
+        || st.threadReplies.find(m => m.msg_id === id)
+        || st.channelMessages.find(m => m.msg_id === id);
+      if (!msg || msg.deleted) return;
+      e.preventDefault();
+      const meta = msg.tags && msg.tags[tag];
+      if (meta && meta.by_id && meta.by_id !== st.userId) {
+        toast(`${tag} was set by ${meta.by || 'someone else'}; only they can change it`);
+        return;
+      }
+      st.handleTag(msg, tag);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Scroll the main channel list to a message and briefly flash it (used when opening its thread).
   const scrollToChannelMessage = useCallback((msgId) => {
@@ -2085,23 +2126,12 @@ export default function Messages({ fullscreen = false }) {
 
   // ── JSX ────────────────────────────────────────────────────────────────────
   return (
-    <div className={fullscreen ? "h-screen flex flex-col p-3 bg-background" : "h-[calc(100vh-120px)] flex flex-col"}>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-4 shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Messages</h1>
-          <p className="text-muted-foreground mt-0.5 text-sm">Direct messages &amp; group channels</p>
-        </div>
+    // Full-page chat: Layout drops its header and padding on /messages, so this
+    // fills the whole area beside the app sidebar (minus the mobile top bar).
+    <div className="h-[calc(100vh-3.5rem)] lg:h-screen flex flex-col bg-background">
+      {/* Slim toolbar (replaces the old page heading) */}
+      <div className="flex items-center justify-end px-3 py-1.5 border-b shrink-0 bg-background">
         <div className="flex items-center gap-2">
-          {!fullscreen && (
-            <button
-              onClick={() => window.open('/messages/full', '_blank')}
-              title="Open full-screen in a new tab"
-              className="p-2 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground/80 transition-colors"
-            >
-              <Maximize2 className="w-4 h-4" />
-            </button>
-          )}
           <button
             onClick={testNotification}
             title="Test notification (sound + browser alert)"
@@ -2132,11 +2162,11 @@ export default function Messages({ fullscreen = false }) {
         </div>
       </div>
 
-      <NotifyBanner onEnable={testNotification} />
+      <div className="px-3 pt-2 empty:hidden"><NotifyBanner onEnable={testNotification} /></div>
 
       {/* Admin all-comms view */}
       {isAdmin && viewMode === 'all' ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1 min-h-0">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1 min-h-0 p-3">
           <Card className="md:col-span-1 flex flex-col">
             <CardHeader className="pb-2 border-b">
               <CardTitle className="text-sm font-medium flex items-center gap-2"><Users className="w-4 h-4" /> All Conversations</CardTitle>
@@ -2235,7 +2265,7 @@ export default function Messages({ fullscreen = false }) {
       ) : viewMode === 'activity' ? (
 
         /* ── Activity: unified feed of every channel ─────────────────────────── */
-        <Card className="flex-1 flex flex-col min-h-0">
+        <Card className="flex-1 flex flex-col min-h-0 m-3">
           <CardHeader className="border-b py-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <CardTitle className="text-base flex items-center gap-2"><Activity className="w-4 h-4" /> Activity <span className="text-xs font-normal text-muted-foreground/60">· all channels, newest first</span></CardTitle>
@@ -2347,10 +2377,10 @@ export default function Messages({ fullscreen = false }) {
       ) : (
 
         /* ── My Messages / Channels ─────────────────────────────────────────── */
-        <div className="flex flex-col md:flex-row gap-3 flex-1 min-h-0">
+        <div className="flex flex-col md:flex-row flex-1 min-h-0">
 
           {/* Sidebar */}
-          <Card className="w-full md:w-64 md:shrink-0 flex flex-col min-h-0 max-h-56 md:max-h-none">
+          <Card className="w-full md:w-64 md:shrink-0 flex flex-col min-h-0 max-h-56 md:max-h-none rounded-none border-0 border-b md:border-b-0 md:border-r shadow-none">
             {/* Search */}
             <div className="p-2.5 border-b shrink-0">
               <div className="relative">
@@ -2440,10 +2470,10 @@ export default function Messages({ fullscreen = false }) {
           </Card>
 
           {/* Main content */}
-          <div className="flex-1 flex gap-3 min-w-0">
+          <div className="flex-1 flex min-w-0">
 
             {/* Channel / DM area */}
-            <Card className="flex-1 flex flex-col min-w-0">
+            <Card className="flex-1 flex flex-col min-w-0 rounded-none border-0 shadow-none">
 
               {/* ── CHANNELS ─────────────────────────────────────────────── */}
               {activeSection === 'channels' && selectedChannel ? (
@@ -2860,7 +2890,7 @@ export default function Messages({ fullscreen = false }) {
 
             {/* Thread panel */}
             {threadMsg && selectedChannel && (
-              <Card className="w-full md:w-80 md:shrink-0 flex flex-col min-h-0">
+              <Card className="w-full md:w-80 md:shrink-0 flex flex-col min-h-0 rounded-none border-0 border-l shadow-none">
                 <div className="flex items-center justify-between px-4 py-3 border-b shrink-0">
                   <div>
                     <h3 className="font-semibold text-foreground text-sm">Thread</h3>
@@ -2874,7 +2904,7 @@ export default function Messages({ fullscreen = false }) {
                 <div ref={threadScrollRef} className="flex-1 overflow-y-auto p-4">
                   {/* Root message */}
                   <div className="mb-4 pb-4 border-b">
-                    <div className="group flex gap-2.5">
+                    <div className="group flex gap-2.5" data-tag-msg={threadMsg.msg_id}>
                       <Avatar className="w-8 h-8 shrink-0">
                         <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white text-xs">
                           {getInitials(threadMsg.sender_name)}
@@ -2913,7 +2943,7 @@ export default function Messages({ fullscreen = false }) {
                     </div>
                   )}
                   {threadReplies.map(r => (
-                    <div key={r.msg_id} className="group flex gap-2.5 mb-3">
+                    <div key={r.msg_id} data-tag-msg={r.msg_id} className="group flex gap-2.5 mb-3">
                       <Avatar className="w-7 h-7 shrink-0">
                         <AvatarFallback className="bg-gradient-to-br from-blue-400 to-cyan-500 text-white text-xs">
                           {getInitials(r.sender_name)}
