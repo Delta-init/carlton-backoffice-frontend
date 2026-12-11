@@ -2127,8 +2127,9 @@ export default function Messages() {
   // ── JSX ────────────────────────────────────────────────────────────────────
   return (
     // Full-page chat: Layout drops its header and padding on /messages, so this
-    // fills the whole area beside the app sidebar (minus the mobile top bar).
-    <div className="h-[calc(100vh-3.5rem)] lg:h-screen flex flex-col bg-background">
+    // fills whatever space Layout leaves (works with the mobile top bar and the
+    // impersonation banner too).
+    <div className="flex-1 min-h-0 flex flex-col bg-background">
       {/* Slim toolbar (replaces the old page heading) */}
       <div className="flex items-center justify-end px-3 py-1.5 border-b shrink-0 bg-background">
         <div className="flex items-center gap-2">
@@ -2559,7 +2560,7 @@ export default function Messages() {
                   )}
 
                   {/* Channel messages */}
-                  <div ref={channelScrollRef} onScroll={handleChannelScroll} className="relative flex-1 overflow-y-auto py-2">
+                  <div ref={channelScrollRef} onScroll={handleChannelScroll} className="relative flex-1 overflow-y-auto overscroll-contain py-2">
                     {channelLoading && (
                       <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70 backdrop-blur-[1px]">
                         <div className="flex items-center gap-2 text-muted-foreground text-sm">
@@ -2692,7 +2693,7 @@ export default function Messages() {
                   </div>
 
                   {/* DM messages */}
-                  <div ref={dmScrollRef} onScroll={handleDmScroll} className="flex-1 overflow-y-auto px-4 py-4 space-y-1">
+                  <div ref={dmScrollRef} onScroll={handleDmScroll} className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-1">
                     {messages.length === 0 ? (
                       <div className="flex flex-col items-center justify-center h-full text-muted-foreground/60">
                         <MessageSquare className="w-12 h-12 mb-3 opacity-20" />
@@ -2901,7 +2902,7 @@ export default function Messages() {
                   </button>
                 </div>
 
-                <div ref={threadScrollRef} className="flex-1 overflow-y-auto p-4">
+                <div ref={threadScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-4">
                   {/* Root message */}
                   <div className="mb-4 pb-4 border-b">
                     <div className="group flex gap-2.5" data-tag-msg={threadMsg.msg_id}>

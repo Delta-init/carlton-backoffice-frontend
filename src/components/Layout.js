@@ -99,7 +99,10 @@ const S_DARK = {
 
 export default function Layout() {
   const { user, logout, impersonating, adminName, stopImpersonation } = useAuth();
-  // Messages is a full-page chat: no top bar (kept on mobile for the menu button) and no padding.
+  // Messages is a full-page chat: no top bar (kept on mobile for the menu button), no
+  // padding, and the page locked to the screen height so the window itself never
+  // scrolls - otherwise the long sidebar made the page taller than the screen and
+  // scrolling the messages dragged the whole page (sidebar, toolbar) along.
   const isChatPage = useLocation().pathname === '/messages';
   const { canView, loading: permissionsLoading } = usePermissions();
   const { isDark, toggleTheme } = useTheme();
@@ -261,7 +264,7 @@ export default function Layout() {
   };
 
   return (
-    <div className={`min-h-screen flex theme-transition ${s.pageBg}`}>
+    <div className={`${isChatPage ? 'h-screen overflow-hidden' : 'min-h-screen'} flex theme-transition ${s.pageBg}`}>
       {sidebarOpen && (
         <div
           className="fixed inset-0 bg-black/40 z-40 lg:hidden"
@@ -323,7 +326,7 @@ export default function Layout() {
       </aside>
 
       {/* ── Main content ────────────────────────────────────────────────── */}
-      <div className="flex-1 flex flex-col min-h-screen min-w-0">
+      <div className={`flex-1 flex flex-col min-w-0 ${isChatPage ? 'h-screen min-h-0' : 'min-h-screen'}`}>
 
         {/* Impersonation Banner */}
         {impersonating && (
@@ -425,7 +428,7 @@ export default function Layout() {
           </div>
         </header>
 
-        <main className={`flex-1 min-w-0 overflow-x-hidden ${isChatPage ? 'p-0' : 'p-4 md:p-6 lg:p-8'} ${s.mainBg}`}>
+        <main className={`flex-1 min-w-0 ${isChatPage ? 'p-0 min-h-0 overflow-hidden flex flex-col' : 'overflow-x-hidden p-4 md:p-6 lg:p-8'} ${s.mainBg}`}>
           {/* Pages are lazy-loaded; keep the sidebar up while one downloads. */}
           <Suspense fallback={<div className="flex items-center justify-center h-64 text-slate-400 text-sm">Loading...</div>}>
             <Outlet />
