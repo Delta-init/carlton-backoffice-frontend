@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -8,39 +9,63 @@ import {
 import { Toaster } from "./components/ui/sonner";
 import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
-import Dashboard from "./pages/Dashboard";
-import Clients from "./pages/Clients";
-import Transactions from "./pages/Transactions";
-import Treasury from "./pages/Treasury";
-import LPAccounts from "./pages/LPAccounts";
-import PSPs from "./pages/PSPs";
-import Vendors from "./pages/Vendors";
-import VendorDashboard from "./pages/VendorDashboard";
-import Partners from "./pages/Partners";
-import PartnerDetail from "./pages/PartnerDetail";
-import Reports from "./pages/Reports";
-import DailyPnL from "./pages/DailyPnL";
-import Settings from "./pages/Settings";
-import RolesPermissions from "./pages/RolesPermissions";
-import AccountantDashboard from "./pages/AccountantDashboard";
-import IncomeExpenses from "./pages/IncomeExpenses";
-import Loans from "./pages/Loans";
-import BorrowerDetail from "./pages/BorrowerDetail";
-import Debts from "./pages/Debts";
-import Billing from "./pages/Billing";
-import Reconciliation from "./pages/Reconciliation";
-import Messages from "./pages/Messages";
-import AuditCompliance from "./pages/AuditCompliance";
-import LogsManagement from "./pages/Logs";
-import ReinstateCenter from "./pages/ReinstateCenter";
 import Layout from "./components/Layout";
-import TransactionRequests from "./pages/TransactionRequests";
-import Profile from "./pages/Profile";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { usePermissions } from "./context/usePermissions";
 import { ChatNotificationProvider } from "./context/ChatNotificationContext";
+
+// Pages load on demand instead of shipping all of them in the first download.
+// After a deploy, a tab that was already open still points at the old chunk
+// file names; if one is gone, reload once to pick up the new build rather than
+// showing the error screen.
+const lazyPage = (load) =>
+  lazy(() =>
+    load().catch((err) => {
+      const key = "chunk_reload_at";
+      let last = 0;
+      try { last = Number(sessionStorage.getItem(key) || 0); } catch { /* storage blocked */ }
+      if (Date.now() - last > 30000) {
+        try { sessionStorage.setItem(key, String(Date.now())); } catch { /* storage blocked */ }
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      throw err;
+    })
+  );
+
+const Dashboard = lazyPage(() => import("./pages/Dashboard"));
+const Clients = lazyPage(() => import("./pages/Clients"));
+const Transactions = lazyPage(() => import("./pages/Transactions"));
+const Treasury = lazyPage(() => import("./pages/Treasury"));
+const LPAccounts = lazyPage(() => import("./pages/LPAccounts"));
+const PSPs = lazyPage(() => import("./pages/PSPs"));
+const Vendors = lazyPage(() => import("./pages/Vendors"));
+const VendorDashboard = lazyPage(() => import("./pages/VendorDashboard"));
+const Partners = lazyPage(() => import("./pages/Partners"));
+const PartnerDetail = lazyPage(() => import("./pages/PartnerDetail"));
+const Reports = lazyPage(() => import("./pages/Reports"));
+const DailyPnL = lazyPage(() => import("./pages/DailyPnL"));
+const Settings = lazyPage(() => import("./pages/Settings"));
+const RolesPermissions = lazyPage(() => import("./pages/RolesPermissions"));
+const AccountantDashboard = lazyPage(() => import("./pages/AccountantDashboard"));
+const IncomeExpenses = lazyPage(() => import("./pages/IncomeExpenses"));
+const Loans = lazyPage(() => import("./pages/Loans"));
+const BorrowerDetail = lazyPage(() => import("./pages/BorrowerDetail"));
+const Debts = lazyPage(() => import("./pages/Debts"));
+const Billing = lazyPage(() => import("./pages/Billing"));
+const Reconciliation = lazyPage(() => import("./pages/Reconciliation"));
+const Messages = lazyPage(() => import("./pages/Messages"));
+const AuditCompliance = lazyPage(() => import("./pages/AuditCompliance"));
+const LogsManagement = lazyPage(() => import("./pages/Logs"));
+const ReinstateCenter = lazyPage(() => import("./pages/ReinstateCenter"));
+const TransactionRequests = lazyPage(() => import("./pages/TransactionRequests"));
+const Profile = lazyPage(() => import("./pages/Profile"));
+
+const PageFallback = () => (
+  <div className="min-h-screen flex items-center justify-center text-slate-400 text-sm">Loading...</div>
+);
 
 const ProtectedRoute = ({ children, requiredModule }) => {
   const { user, loading } = useAuth();
@@ -101,6 +126,7 @@ function AppRouter() {
 
   return (
     <ChatNotificationProvider>
+    <Suspense fallback={<PageFallback />}>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
@@ -240,6 +266,7 @@ function AppRouter() {
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
+    </Suspense>
     </ChatNotificationProvider>
   );
 }

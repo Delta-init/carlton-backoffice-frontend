@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../context/usePermissions';
@@ -125,7 +125,7 @@ export default function Layout() {
       // Fetch all pending approvals count
       const [txResponse, allPendingRes] = await Promise.all([
         fetch(`${API_URL}/api/transactions?status=pending&page_size=1`, { headers }),
-        fetch(`${API_URL}/api/pending-approvals/all`, { headers }),
+        fetch(`${API_URL}/api/pending-approvals/counts`, { headers }),
       ]);
       let totalPending = 0;
       if (txResponse.ok) {
@@ -424,7 +424,10 @@ export default function Layout() {
         </header>
 
         <main className={`flex-1 min-w-0 overflow-x-hidden p-4 md:p-6 lg:p-8 ${s.mainBg}`}>
-          <Outlet />
+          {/* Pages are lazy-loaded; keep the sidebar up while one downloads. */}
+          <Suspense fallback={<div className="flex items-center justify-center h-64 text-slate-400 text-sm">Loading...</div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
