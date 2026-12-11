@@ -2016,13 +2016,25 @@ export default function Messages({ fullscreen = false }) {
   // render, including every keystroke anywhere else in this component — with hundreds
   // of messages loaded that was the dominant cost behind the typing/click lag. Now only
   // recomputes when the messages or the active filters actually change.
+  // The decorated row object is cached per source message (WeakMap, so entries die
+  // with the message). Spreading a fresh { ...msg } for every message on each
+  // recompute handed every ChannelMessageRow a new `msg` prop, which defeated its
+  // React.memo: one incoming message / reaction / tag re-rendered every loaded row.
+  // Now a row only gets a new object when its own message (or its grouping) changed.
+  const groupedRowCacheRef = useRef(new WeakMap());
   const groupedChannelMessages = useMemo(() => {
+    const cache = groupedRowCacheRef.current;
     const grouped = channelMessages.map((msg, i) => {
       const prev = channelMessages[i - 1];
       const sameDay = prev && new Date(msg.created_at).toDateString() === new Date(prev.created_at).toDateString();
-      const isGrouped = prev && prev.sender_id === msg.sender_id && sameDay
-        && new Date(msg.created_at) - new Date(prev.created_at) < 300000;
-      return { ...msg, isGrouped: !!isGrouped, showDateDivider: !sameDay };
+      const isGrouped = !!(prev && prev.sender_id === msg.sender_id && sameDay
+        && new Date(msg.created_at) - new Date(prev.created_at) < 300000);
+      const showDateDivider = !sameDay;
+      const hit = cache.get(msg);
+      if (hit && hit.isGrouped === isGrouped && hit.showDateDivider === showDateDivider) return hit;
+      const row = { ...msg, isGrouped, showDateDivider };
+      cache.set(msg, row);
+      return row;
     });
     return grouped.filter(msgMatches);
     // eslint-disable-next-line react-hooks/exhaustive-deps
