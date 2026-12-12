@@ -21,7 +21,7 @@ import {
   MessageSquare, Send, Users, User, Search, Plus, Check, CheckCheck,
   Loader2, Paperclip, X, FileText, Image as ImageIcon, FileSpreadsheet, File,
   Hash, MessageCircle, ChevronRight, Video, ZoomIn, PanelRightOpen, Settings, Trash2,
-  Bell, BellOff, BellRing, Pencil, Search as SearchIcon, PhoneCall, Activity,
+  Bell, BellOff, BellRing, Maximize2, Pencil, Search as SearchIcon, PhoneCall, Activity,
   CornerUpLeft, Pin, PinOff, ChevronDown,
 } from 'lucide-react';
 import { useChatNotification } from '../context/ChatNotificationContext';
@@ -839,7 +839,7 @@ function NotifyBanner({ onEnable }) {
   );
 }
 
-export default function Messages() {
+export default function Messages({ fullscreen = false }) {
   const { user, getAuthHeaders } = useAuth();
   const [loading, setLoading] = useState(true);
 
@@ -2128,11 +2128,21 @@ export default function Messages() {
   return (
     // Full-page chat: Layout drops its header and padding on /messages, so this
     // fills whatever space Layout leaves (works with the mobile top bar and the
-    // impersonation banner too).
-    <div className="flex-1 min-h-0 flex flex-col bg-background">
+    // impersonation banner too). With `fullscreen` (/messages/full, opened in its
+    // own tab) there is no Layout, so it takes the whole window.
+    <div className={fullscreen ? "h-screen overflow-hidden flex flex-col bg-background" : "flex-1 min-h-0 flex flex-col bg-background"}>
       {/* Slim toolbar (replaces the old page heading) */}
       <div className="flex items-center justify-end px-3 py-1.5 border-b shrink-0 bg-background">
         <div className="flex items-center gap-2">
+          {!fullscreen && (
+            <button
+              onClick={() => window.open('/messages/full', '_blank')}
+              title="Open chat full screen in a new tab"
+              className="p-2 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground/80 transition-colors"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={testNotification}
             title="Test notification (sound + browser alert)"

@@ -130,7 +130,15 @@ function AppRouter() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
-      <Route path="/messages/full" element={<Navigate to="/messages" replace />} />
+      {/* Full-screen chat in its own tab: just the chat, no app sidebar or top bar */}
+      <Route
+        path="/messages/full"
+        element={
+          <ProtectedRoute>
+            <Messages fullscreen />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/"
         element={
